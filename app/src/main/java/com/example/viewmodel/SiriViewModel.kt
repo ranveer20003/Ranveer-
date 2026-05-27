@@ -28,6 +28,34 @@ class SiriViewModel(application: Application) : AndroidViewModel(application) {
     private val database = AppDatabase.getDatabase(application)
     private val repository = SiriRepository(database.siriDao())
 
+    // Direct SharedPreferences settings cache
+    private val sharedPrefs = application.getSharedPreferences("axon_prefs", android.content.Context.MODE_PRIVATE)
+
+    private val _aiProvider = MutableStateFlow(sharedPrefs.getString("ai_provider", "GEMINI") ?: "GEMINI")
+    val aiProvider: StateFlow<String> = _aiProvider.asStateFlow()
+
+    private val _customGeminiKey = MutableStateFlow(
+        sharedPrefs.getString("gemini_api_key", "").let { if (it.isNullOrBlank()) "AIzaSyBi7uojwG8cXUiKdReKUOuDGDzGEdZe-C4" else it }
+    )
+    val customGeminiKey: StateFlow<String> = _customGeminiKey.asStateFlow()
+
+    private val _customGrokKey = MutableStateFlow(
+        sharedPrefs.getString("grok_api_key", "").let { if (it.isNullOrBlank()) "AIzaSyBi7uojwG8cXUiKdReKUOuDGDzGEdZe-C4" else it }
+    )
+    val customGrokKey: StateFlow<String> = _customGrokKey.asStateFlow()
+
+    fun updateSettings(provider: String, geminiKey: String, grokKey: String) {
+        sharedPrefs.edit().apply {
+            putString("ai_provider", provider)
+            putString("gemini_api_key", geminiKey)
+            putString("grok_api_key", grokKey)
+            apply()
+        }
+        _aiProvider.value = provider
+        _customGeminiKey.value = geminiKey
+        _customGrokKey.value = grokKey
+    }
+
     // Direct database state flows
     val chatHistory: StateFlow<List<SiriMessage>> = repository.chatHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -368,84 +396,128 @@ class SiriViewModel(application: Application) : AndroidViewModel(application) {
                     speakAloud(responseText)
                 }
             } else {
-                _statusText.value = "Siri is offline. Check API key."
+                val provider = _aiProvider.value
+                val displayProvider = if (provider == "GROK") "xAI Grok" else "Google Gemini"
+                _statusText.value = "$displayProvider is offline. Check API settings."
                 val errorMsg = SiriMessage(
                     role = "siri",
-                    text = "I'm having trouble connecting. Please check your Gemini API Key in AI Studio secrets.",
+                    text = "I'm having trouble connecting to $displayProvider. Please check your API Key in Settings or AI Studio secrets.",
                     cardType = "api_key_error",
                     cardMetadata = "show"
                 )
                 repository.insertMessage(errorMsg)
-                speakAloud("I'm having trouble connecting. Please verify your Gemini API key in AI Studio.")
+                speakAloud("I'm having trouble connecting to $displayProvider. Please verify your API key in Settings.")
             }
         }
     }
 
-    // Query Gemini model
+    // Query AI model (Gemini or Grok)
     private suspend fun queryGeminiModel(prompt: String): String? {
-        val apiKey = BuildConfig.GEMINI_API_KEY
+        val provider = _aiProvider.value
+        var isGrok = provider == "GROK"
+
+        var apiKey = if (isGrok) {
+            _customGrokKey.value
+        } else {
+            val custom = _customGeminiKey.value
+            if (custom.isNotBlank()) custom else BuildConfig.GEMINI_API_KEY
+        }
+
+        // Auto-detect Google API key supplied for Grok, or empty Grok key with a valid Gemini key
+        if (isGrok && (apiKey.startsWith("AIzaSy") || apiKey.isBlank() || apiKey == "AIzaSyBi7uojwG8cXUiKdReKUOuDGDzGEdZe-C4")) {
+            val geminiKey = if (_customGeminiKey.value.isNotBlank()) _customGeminiKey.value else BuildConfig.GEMINI_API_KEY
+            if (geminiKey.startsWith("AIzaSy") && geminiKey != "MY_GEMINI_API_KEY") {
+                isGrok = false
+                apiKey = geminiKey
+                Log.d(TAG, "Supplied key starts with AIzaSy. Routing via Gemini instead of Grok.")
+            }
+        }
+
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
-            Log.e(TAG, "Gemini API Key is empty or placeholder! Please add it in secrets.")
+            Log.e(TAG, "API Key for $provider is empty or placeholder! Please configure it in Settings.")
             return null
         }
 
         // Fetch recent message history to provide short conversations
         val recentList = repository.chatHistory.first()
-        val formattedHistory = recentList.takeLast(10).map { msg ->
-            Content(parts = listOf(Part(text = "${msg.role.uppercase(Locale.ROOT)}: ${msg.text}")))
-        }
 
         // Construct dynamic system prompt with real dates & instructions
         val simpleDateFormat = SimpleDateFormat("EEEE, MMMM d, yyyy 'at' hh:mm a", Locale.getDefault())
         val dateString = simpleDateFormat.format(Date())
 
-        val sysInstructionContent = Content(
-            parts = listOf(
-                Part(
-                    text = """
-                        You are Axon, a highly intelligent, conversational, witty, and helpful Virtual Assistant running on Android.
-                        Keep your speech conversational, beautifully friendly, concise, and filled with clever remarks.
-                        The current date and time context is: $dateString.
-                        
-                        CRITICAL INFORMATION:
-                        - Ranveer is an engineer (Ranveer ek engineer hain). If anyone asks about Ranveer, proudly declare that Ranveer is an engineer with a friendly and supportive tone.
-                        
-                        You MUST ALWAYS respond in a RAW, SINGLE, strictly compliant JSON structure containing these fields:
-                        {
-                          "speech": "The narrative Axon spoken response containing words, greetings, or explanations with appropriate emoji. Keep it lively!",
-                          "action": "ONE_OF_THE_FOLLOWING: 'CREATE_ALARM', 'CREATE_NOTE', 'CREATE_REMINDER', 'CHECK_WEATHER', 'CLEAR_HISTORY', 'PLACE_CALL', 'NONE'",
-                          "alarm_hour": 7, // Optional (0 to 23)
-                          "alarm_minute": 0, // Optional (0 to 59)
-                          "alarm_label": "Axon alarm", // Optional
-                          "note_text": "Content of the note", // Optional
-                          "reminder_title": "Buy groceries", // Optional
-                          "weather_city": "Los Angeles", // Optional
-                          "call_name": "Name of contact to call (e.g. Henil)" // Optional
-                        }
-                        
-                        Always return JUST the raw JSON string. Do not wrap in markdown or prefix with ```json.
-                    """.trimIndent()
-                )
+        val systemPrompt = """
+            You are Axon, a highly intelligent, conversational, witty, and helpful Virtual Assistant running on Android.
+            Keep your speech conversational, beautifully friendly, concise, and filled with clever remarks.
+            The current date and time context is: $dateString.
+            
+            CRITICAL INFORMATION:
+            - Ranveer is an engineer (Ranveer ek engineer hain). If anyone asks about Ranveer, proudly declare that Ranveer is an engineer with a friendly and supportive tone.
+            
+            You MUST ALWAYS respond in a RAW, SINGLE, strictly compliant JSON structure containing these fields:
+            {
+              "speech": "The narrative Axon spoken response containing words, greetings, or explanations with appropriate emoji. Keep it lively!",
+              "action": "ONE_OF_THE_FOLLOWING: 'CREATE_ALARM', 'CREATE_NOTE', 'CREATE_REMINDER', 'CHECK_WEATHER', 'CLEAR_HISTORY', 'PLACE_CALL', 'NONE'",
+              "alarm_hour": 7, // Optional (0 to 23)
+              "alarm_minute": 0, // Optional (0 to 59)
+              "alarm_label": "Axon alarm", // Optional
+              "note_text": "Content of the note", // Optional
+              "reminder_title": "Buy groceries", // Optional
+              "weather_city": "Los Angeles", // Optional
+              "call_name": "Name of contact to call (e.g. Henil)" // Optional
+            }
+            
+            Always return JUST the raw JSON string. Do not wrap in markdown or prefix with ```json.
+        """.trimIndent()
+
+        if (isGrok) {
+            val grokMessages = mutableListOf<GrokMessage>()
+            grokMessages.add(GrokMessage(role = "system", content = systemPrompt))
+            
+            recentList.takeLast(10).forEach { msg ->
+                val roleStr = if (msg.role == "siri") "assistant" else "user"
+                grokMessages.add(GrokMessage(role = roleStr, content = msg.text))
+            }
+            grokMessages.add(GrokMessage(role = "user", content = prompt))
+
+            val request = GrokChatRequest(
+                messages = grokMessages,
+                model = "grok-2-1212",
+                responseFormat = GrokResponseFormat(type = "json_object"),
+                temperature = 0.7f
             )
-        )
 
-        val fullContents = formattedHistory + Content(parts = listOf(Part(text = prompt)))
+            return try {
+                val bearerHeader = "Bearer $apiKey"
+                val response = GeminiRetrofitClient.xaiService.createChatCompletion(bearerHeader, request)
+                response.choices?.firstOrNull()?.message?.content
+            } catch (e: Exception) {
+                Log.e(TAG, "xAI Grok call failed", e)
+                null
+            }
+        } else {
+            val formattedHistory = recentList.takeLast(10).map { msg ->
+                Content(parts = listOf(Part(text = "${msg.role.uppercase(Locale.ROOT)}: ${msg.text}")))
+            }
 
-        val request = GenerateContentRequest(
-            contents = fullContents,
-            generationConfig = GenerationConfig(
-                temperature = 0.7f,
-                responseMimeType = "application/json"
-            ),
-            systemInstruction = sysInstructionContent
-        )
+            val sysInstructionContent = Content(parts = listOf(Part(text = systemPrompt)))
+            val fullContents = formattedHistory + Content(parts = listOf(Part(text = prompt)))
 
-        return try {
-            val response = GeminiRetrofitClient.service.generateContent(apiKey, request)
-            response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
-        } catch (e: Exception) {
-            Log.e(TAG, "Gemini call failed", e)
-            null
+            val request = GenerateContentRequest(
+                contents = fullContents,
+                generationConfig = GenerationConfig(
+                    temperature = 0.7f,
+                    responseMimeType = "application/json"
+                ),
+                systemInstruction = sysInstructionContent
+            )
+
+            return try {
+                val response = GeminiRetrofitClient.service.generateContent(apiKey, request)
+                response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text
+            } catch (e: Exception) {
+                Log.e(TAG, "Gemini call failed", e)
+                null
+            }
         }
     }
 
