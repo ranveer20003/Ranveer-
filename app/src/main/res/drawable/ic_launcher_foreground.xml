@@ -1,0 +1,54 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    
+    <!-- Outer Glow Circle (Subtle Siri Atmosphere Ring) -->
+    <path
+        android:pathData="M54,14 A40,40 0 1,0 54,94 A40,40 0 1,0 54,14"
+        android:fillColor="#151A3C"
+        android:strokeColor="#5B76FF"
+        android:strokeWidth="1.5" />
+
+    <!-- Pulsing Cyan Siri Wave -->
+    <path
+        android:pathData="M24,54 C34,44 44,64 54,54 C64,44 74,64 84,54"
+        android:strokeColor="#00FFD8"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"/>
+
+    <!-- Pulsing Pink Siri Wave -->
+    <path
+        android:pathData="M24,54 C34,60 44,48 54,54 C64,60 74,48 84,54"
+        android:strokeColor="#FF007A"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round" />
+
+    <!-- Beautiful Microphone Overlay Overlay -->
+    <!-- Mic Cylinder Head -->
+    <path
+        android:pathData="M48,34 L60,34 A6,6 0 0,1 66,40 L66,54 A12,12 0 0,1 42,54 L42,40 A6,6 0 0,1 48,34"
+        android:fillColor="#FFFFFF" />
+    
+    <!-- Mic Stand Horseshoe Cup -->
+    <path
+        android:pathData="M38,48 A16,16 0 0,0 70,48"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.0"
+        android:strokeLineCap="round" />
+        
+    <!-- Mic Holder Stem -->
+    <path
+        android:pathData="M54,64 L54,72"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round" />
+
+    <!-- Mic Stabilizing Heavy Stand Plate -->
+    <path
+        android:pathData="M44,72 L64,72"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.0"
+        android:strokeLineCap="round" />
+</vector>

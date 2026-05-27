@@ -1,0 +1,6 @@
+{
+  "name": "Axon AI",
+  "description": "A beautiful, highly conversational virtual assistant replica for Android. It includes native speech synthesis, voice analysis orb, local alarm management, lists, notes capture, weather diagnostics, and clever responses powered by Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
